@@ -250,10 +250,8 @@ void gc_ngc_changed(CoordIndex coord) {
 }
 
 void gc_ovr_changed() {
+    // Forces the override to be reported on the next status report of every channel
     allChannels.notifyOvr();
-
-    // Force the override to be reported on next status report
-    report_ovr_counter = 0;
 }
 
 void gc_wco_changed() {
@@ -1742,7 +1740,6 @@ Error gc_execute_line(const char* input_line, Channel& channel) {
             if (spindle->_atc_name == "" && spindle->_m6_macro.get().empty()) {  // if neither of these exist we need to set the value here
                 gc_state.current_tool = gc_state.selected_tool;
             }
-            report_ovr_counter = 0;  // Set to report change immediately
             gc_ovr_changed();
         }
     }
@@ -1765,7 +1762,6 @@ Error gc_execute_line(const char* input_line, Channel& channel) {
             deferred_ack = true;
         }
         gc_state.current_tool = gc_block.values.q;
-        report_ovr_counter    = 0;  // Set to report change immediately
         gc_ovr_changed();
     }
     // [7. Spindle control ]:
