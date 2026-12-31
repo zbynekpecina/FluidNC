@@ -22,6 +22,7 @@
 #include "Flowcontrol.h"
 
 #include <string.h>  // memset
+#include <algorithm>  // std::min
 #include <math.h>    // sqrt etc.
 #include <vector>
 
@@ -124,21 +125,31 @@ static void gcode_comment_msg(const char* comment) {
         const char* format   = "%lf";
         size_t      msgindex = 0;
         size_t      len      = strlen(comment);
+        // Truncate to fit msg; the last byte is reserved for the terminator.
+        auto put = [&](char c) {
+            if (msgindex < msglen - 1) {
+                msg[msgindex++] = c;
+            }
+        };
         for (index = offset; index < len; ++index) {
             char c = comment[index];
             if (c == '%') {
                 if (!decode_format_string(comment, index, len, format)) {
-                    msg[msgindex++] = c;
+                    put(c);
                 }
             } else if (c == '#') {
                 float number;
                 if (read_number(comment, index, number)) {
-                    msgindex += snprintf(&msg[msgindex], msglen - msgindex, format, number);
+                    // snprintf() returns the length it wanted, not what fitted.
+                    int written = snprintf(&msg[msgindex], msglen - msgindex, format, number);
+                    if (written > 0) {
+                        msgindex = std::min(msgindex + size_t(written), msglen - 1);
+                    }
                 } else {
-                    msg[msgindex++] = c;
+                    put(c);
                 }
             } else {
-                msg[msgindex++] = c;
+                put(c);
             }
         }
         msg[msgindex] = '\0';
