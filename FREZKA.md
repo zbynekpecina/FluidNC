@@ -26,7 +26,7 @@ Formát `config.yaml` se nemění, dosavadní konfigurace platí beze změny.
 | Vstupy desky se neztratí | Změna stavu vstupu GPIO, která se nevejde do fronty, se zkouší znovu, dokud neprojde. |
 | Hlídač zaseknuté úlohy | Zaseknutý program se restartuje (a tím vypne vřeteno) po 30 s místo 5 s, aby restart nevyvolalo jen dlouhé čekání. Oficiální vývojová verze už nerestartuje vůbec (#1881), tady restart zůstává. |
 | Start při resetu | Pokračování (`~`) přijaté během probíhajícího resetu se ignoruje. |
-| Nahrávání souborů | Po přerušeném nahrání projde hned další pokus. Dřív web ohlásil úspěch, ale soubor se neuložil. |
+| Nahrávání souborů | Po přerušeném nahrání projde hned další pokus. Dřív první pokus po přerušení vždy selhal a soubor se neuložil. |
 | Příkazy přes HTTP | Kanál se registruje z obslužné úlohy, ne souběžně s ní; při přetížení web odpoví 503. |
 | Hlídač ručního pojezdu | Volba `jog_timeout_ms` u `uart_channelN`: když zařízení, které pojezd spustilo, zmlkne, pojezd se zruší. |
 
