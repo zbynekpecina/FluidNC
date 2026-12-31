@@ -24,8 +24,9 @@ Formát `config.yaml` se nemění, dosavadní konfigurace platí beze změny.
 | Aktualizace jen v klidu | Firmware přes web nejde nahrát za pohybu, v pauze, při otevřených dvířkách, za běhu programu ani s točícím se vřetenem. Kontroluje se po celou dobu nahrávání i před restartem. |
 | Zastavení se neztratí | Pauza, zrušení pojezdu, dvířka, koncový spínač, porucha, alarm a konec pohybu platí i při plné frontě událostí. |
 | Vstupy desky se neztratí | Změna stavu vstupu GPIO, která se nevejde do fronty, se zkouší znovu, dokud neprojde. |
+| Hlídač zaseknuté úlohy | Zaseknutý program se restartuje (a tím vypne vřeteno) po 30 s místo 5 s, aby restart nevyvolalo jen dlouhé čekání. Oficiální vývojová verze už nerestartuje vůbec (#1881), tady restart zůstává. |
 | Start při resetu | Pokračování (`~`) přijaté během probíhajícího resetu se ignoruje. |
-| Nahrávání souborů | Když se nahraný soubor nepodaří uložit, původní zůstane zachovaný. |
+| Nahrávání souborů | Po přerušeném nahrání projde hned další pokus. Dřív web ohlásil úspěch, ale soubor se neuložil. |
 | Příkazy přes HTTP | Kanál se registruje z obslužné úlohy, ne souběžně s ní; při přetížení web odpoví 503. |
 | Hlídač ručního pojezdu | Volba `jog_timeout_ms` u `uart_channelN`: když zařízení, které pojezd spustilo, zmlkne, pojezd se zruší. |
 
@@ -69,6 +70,8 @@ Soubor musí být menší než 1 966 080 B (velikost oddílu na desce se 4 MB).
 
 Návrat: stejným způsobem nahrát oficiální `firmware.bin` 4.1.1. Pokud je v konfiguraci `jog_timeout_ms`,
 nejdřív ho smazat, oficiální verze tuto volbu nezná.
+Aktualizaci přes web program odmítne, dokud platí `M3` nebo běží program; po alarmu nejdřív reset.
+Když web neběží: přidržet BOOT, krátce EN a nahrát po sériové lince přes `esptool` (`--no-stub --baud 115200`).
 
 ## Aktualizace z oficiálního projektu
 
