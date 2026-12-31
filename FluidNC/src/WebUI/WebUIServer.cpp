@@ -1481,6 +1481,12 @@ namespace WebUI {
         // until the new file is closed, so counting them as free let a large
         // replacement run the filesystem dry.  On FAT, "w" truncates on open,
         // so the old contents are gone once the upload starts either way.
+        //
+        // An earlier file of the same request may already have failed, in which
+        // case nothing is written below, so the old file must stay.
+        if (_upload_status == UploadStatus::FAILED) {
+            return;
+        }
         if (replacing) {
             stdfs::remove(fpath, ec);
             if (ec) {
@@ -1489,9 +1495,12 @@ namespace WebUI {
                 pushError(request, ESP_ERROR_FILE_CREATION, "Upload rejected, cannot replace existing file");
                 return;
             }
-            HashFS::delete_file(fpath);
+            // Without a report: listeners would look at a file that is still being
+            // written.  uploadEnd() reports the change, and so do the failures below.
+            HashFS::delete_file(fpath, false);
             space = stdfs::space(fpath, ec);
             if (ec) {
+                HashFS::report_change();
                 _upload_status = UploadStatus::FAILED;
                 log_info("Upload cannot determine free space");
                 pushError(request, ESP_ERROR_UPLOAD, "Upload rejected, cannot determine free space");
@@ -1499,6 +1508,9 @@ namespace WebUI {
             }
         }
         if (space.available < reserve || filesize > space.available - reserve) {
+            if (replacing) {
+                HashFS::report_change();
+            }
             _upload_status = UploadStatus::FAILED;
             log_info("Upload not enough space");
             pushError(request, ESP_ERROR_NOT_ENOUGH_SPACE, "Upload rejected, not enough space");
@@ -1546,8 +1558,10 @@ namespace WebUI {
                     // the partial file exactly where it was meant to be removed.
                     FluidPath filepath = _uploadFile->fpath();
                     delete _uploadFile;
-                    _uploadFile    = nullptr;
-                    _upload_status = UploadStatus::FAILED;
+                    _uploadFile = nullptr;
+                    // Nobody is left to read a failure; keeping it would make
+                    // the next upload fail.
+                    _upload_status = UploadStatus::NONE;
                     _uploadPath.clear();
                     // A half-written file is worse than none, particularly for
                     // GCode, so drop it as uploadCheck() would have.
@@ -1558,6 +1572,9 @@ namespace WebUI {
             } catch (const ErrorException& err) {
                 _uploadFile    = nullptr;
                 _upload_status = UploadStatus::FAILED;
+                if (replacing) {
+                    HashFS::report_change();
+                }
                 log_info("Upload failed - cannot create file");
                 pushError(request, ESP_ERROR_FILE_CREATION, "File creation failed");
             }
