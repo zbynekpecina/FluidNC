@@ -272,6 +272,7 @@ namespace WebUI {
     uint32_t WebUI_Server::_schedule_reboot_time = 0;
 
     UploadStatus               WebUI_Server::_upload_status   = UploadStatus::NONE;
+    UploadStatus               WebUI_Server::_update_status   = UploadStatus::NONE;
     AsyncWebServer*            WebUI_Server::_webserver       = NULL;
     AsyncWebServer*            WebUI_Server::_websocketserver = NULL;
     AsyncHeaderFreeMiddleware* WebUI_Server::_headerFilter    = NULL;
@@ -1164,23 +1165,29 @@ namespace WebUI {
         fileUpload(request, SD, filename, index, data, len, final);
     }
 
+    // Moving, about to move, or with the spindle on
+    static bool machineIsBusy() {
+        return inMotionState() || state_is(State::Hold) || state_is(State::SafetyDoor) || Job::active() ||
+               gc_state.modal.spindle != SpindleState::Disable;
+    }
+
     //Web Update handler
     void WebUI_Server::handleUpdate(AsyncWebServerRequest* request) {
         AuthenticationLevel auth_level = is_authenticated();
         if (auth_level != AuthenticationLevel::LEVEL_ADMIN) {
-            _upload_status = UploadStatus::NONE;
+            _update_status = UploadStatus::NONE;
             request->send(403, "text/plain", "Not allowed, log in first!\n");
             return;
         }
 
         //if success restart
-        if (_upload_status == UploadStatus::SUCCESSFUL) {
-            sendStatus(request, 200, std::to_string(int(_upload_status)).c_str());
+        if (_update_status == UploadStatus::SUCCESSFUL) {
+            sendStatus(request, 200, std::to_string(int(_update_status)).c_str());
             _schedule_reboot_time = millis() + 1000;
             _schedule_reboot      = true;
         } else {
-            sendStatus(request, 200, std::to_string(int(_upload_status)).c_str());
-            _upload_status = UploadStatus::NONE;
+            sendStatus(request, 200, std::to_string(int(_update_status)).c_str());
+            _update_status = UploadStatus::NONE;
         }
     }
 
@@ -1192,22 +1199,22 @@ namespace WebUI {
 
         //only admin can update FW
         if (is_authenticated() != AuthenticationLevel::LEVEL_ADMIN) {
-            _upload_status = UploadStatus::FAILED;
+            _update_status = UploadStatus::FAILED;
             log_info("Upload rejected");
             sendAuthFailed(request);
             //pushError(request, ESP_ERROR_AUTHENTICATION, "Upload rejected", 401);
         } else {
             //Upload start
             //**************
-            if (!index && (inMotionState() || state_is(State::Hold) || state_is(State::SafetyDoor) || Job::active())) {
+            if (!index && machineIsBusy()) {
                 // Writing the flash stalls the CPU caches and a successful
                 // update restarts the controller, so never start one mid-job.
-                _upload_status = UploadStatus::FAILED;
+                _update_status = UploadStatus::FAILED;
                 log_error("Firmware update rejected: machine is busy");
                 pushError(request, ESP_ERROR_UPLOAD, "Update rejected, machine is busy");
             } else if (!index) {  //upload.status == UPLOAD_FILE_START) {
                 log_info("Update Firmware");
-                _upload_status = UploadStatus::ONGOING;
+                _update_status = UploadStatus::ONGOING;
                 std::string sizeargname(filename.c_str());
                 sizeargname += "S";
                 if (request->hasParam(sizeargname.c_str()))
@@ -1225,13 +1232,13 @@ namespace WebUI {
                 if (flashsize < maxSketchSpace) {
                     String msg = String("Upload rejected, not enough space (needs " + String(maxSketchSpace) + ", has " + String(flashsize));
                     pushError(request, ESP_ERROR_NOT_ENOUGH_SPACE, msg.c_str());
-                    _upload_status = UploadStatus::FAILED;
+                    _update_status = UploadStatus::FAILED;
                     log_info("Update cancelled");
                 }
-                if (_upload_status != UploadStatus::FAILED) {
+                if (_update_status != UploadStatus::FAILED) {
                     last_upload_update = 0;
                     if (!Update.begin()) {  //start with max available size
-                        _upload_status = UploadStatus::FAILED;
+                        _update_status = UploadStatus::FAILED;
                         log_info("Update cancelled");
                         pushError(request, ESP_ERROR_NOT_ENOUGH_SPACE, "Upload rejected, not enough space");
                     } else {
@@ -1242,7 +1249,7 @@ namespace WebUI {
             //Upload write
             //**************
             //check if no error
-            if (_upload_status == UploadStatus::ONGOING) {
+            if (_update_status == UploadStatus::ONGOING) {
                 if (((100 * index) / maxSketchSpace) != last_upload_update) {
                     if (maxSketchSpace > 0) {
                         last_upload_update = (100 * index) / maxSketchSpace;
@@ -1252,8 +1259,14 @@ namespace WebUI {
 
                     log_info("Update " << last_upload_update << "%");
                 }
-                if (Update.write(data, len) != len) {
-                    _upload_status = UploadStatus::FAILED;
+                if (machineIsBusy()) {
+                    // Started from another channel since the upload began
+                    Update.abort();
+                    _update_status = UploadStatus::FAILED;
+                    log_error("Firmware update aborted: machine is busy");
+                    pushError(request, ESP_ERROR_UPLOAD, "Update aborted, machine is busy");
+                } else if (Update.write(data, len) != len) {
+                    _update_status = UploadStatus::FAILED;
                     log_info("Update write failed");
                     pushError(request, ESP_ERROR_FILE_WRITE, "File write failed");
                 }
@@ -1261,12 +1274,12 @@ namespace WebUI {
             //Upload end
             //**************
             if (final) {
-                if (_upload_status == UploadStatus::ONGOING && Update.end(true)) {  //true to set the size to the current progress
+                if (_update_status == UploadStatus::ONGOING && Update.end(true)) {  //true to set the size to the current progress
                     //Now Reboot
                     log_info("Update 100%");
-                    _upload_status = UploadStatus::SUCCESSFUL;
+                    _update_status = UploadStatus::SUCCESSFUL;
                 } else {
-                    _upload_status = UploadStatus::FAILED;
+                    _update_status = UploadStatus::FAILED;
                     log_info("Update failed");
                     pushError(request, ESP_ERROR_UPLOAD, "Update upload failed");
                 }
@@ -1733,7 +1746,8 @@ namespace WebUI {
             dnsServer.processNextRequest();
         }
 #endif
-        if (_schedule_reboot and _schedule_reboot_time == millis()) {
+        // If a job was started after the update finished, restart when it is done.
+        if (_schedule_reboot && int32_t(millis() - _schedule_reboot_time) >= 0 && !machineIsBusy()) {
             _schedule_reboot = false;
             protocol_send_event(&fullResetEvent);
         }

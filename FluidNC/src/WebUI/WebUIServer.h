@@ -73,6 +73,7 @@ namespace WebUI {
 
         static uint16_t     _port;
         static UploadStatus _upload_status;
+        static UploadStatus _update_status;  // firmware, apart from file uploads
         static FileStream*  _uploadFile;
         static std::string  _uploadPath;  // Store upload directory path for listing
         // How many bytes the current upload may write, and how many it has.
