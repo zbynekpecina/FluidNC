@@ -13,6 +13,7 @@
 #include "Driver/step_engine.h"
 #include "Driver/i2s_out.h"
 #include "Driver/StepTimer.h"
+#include "Driver/TickDivider.h"
 #include "hal/i2s_hal.h"
 
 #include <sdkconfig.h>
@@ -356,12 +357,11 @@ static uint32_t _remaining_pulse_counts = 0;
 static uint32_t _remaining_delay_counts = 0;
 
 static uint32_t _pulse_data;
-static uint32_t _delay_counts = 40;
-static uint32_t _tick_divisor;
+static TickDivider _delay_counts;
 
 static void IRAM_ATTR set_timer_ticks(uint32_t ticks) {
     if (ticks) {
-        _delay_counts = ticks / _tick_divisor;
+        _delay_counts.set(ticks);
     }
 }
 
@@ -409,7 +409,7 @@ static void IRAM_ATTR i2s_isr(void* arg) {
             // Reload from variables that could have been modified by pulse_func
             pulse_data             = _pulse_data;
             remaining_pulse_counts = pulse_data == i2s_out_port_data ? 0 : _pulse_counts;
-            remaining_delay_counts = _delay_counts - remaining_pulse_counts;
+            remaining_delay_counts = _delay_counts.next() - remaining_pulse_counts;
         }
     } while (i);
 
@@ -449,7 +449,7 @@ static uint32_t init_engine(uint32_t dir_delay_us, uint32_t pulse_us, uint32_t& 
     }
     _dir_delay_us = dir_delay_us;
     _pulse_counts = (pulse_us + i2s_frame_us - 1) / i2s_frame_us;
-    _tick_divisor = frequency * i2s_frame_us / 1000000;
+    _delay_counts.init(frequency * i2s_frame_us / 1000000);
 
     _remaining_pulse_counts = 0;
     _remaining_delay_counts = 0;
@@ -457,8 +457,9 @@ static uint32_t init_engine(uint32_t dir_delay_us, uint32_t pulse_us, uint32_t& 
     // gpio_mode(12, 0, 1, 0, 0, 0);
 
     // Run the pulser all the time to pick up writes to non-stepping I2S outputs
-    start_timer();
+    // Set the period first: the ISR would never leave its loop with a zero period.
     set_timer_ticks(100);
+    start_timer();
 
     return _pulse_counts * i2s_frame_us;
 }
