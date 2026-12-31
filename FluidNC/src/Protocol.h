@@ -108,7 +108,7 @@ struct EventItem {
     void*        arg;
 };
 
-void protocol_send_event(const Event*, void* arg = 0);
+bool protocol_send_event(const Event*, void* arg = 0);
 void protocol_handle_events();
 
 void send_alarm(ExecAlarm alarm);
@@ -118,7 +118,9 @@ inline void protocol_send_event(const Event* evt, uint32_t arg) {
     protocol_send_event(evt, reinterpret_cast<void*>(arg));
 }
 
-void protocol_send_event_from_ISR(const Event* evt, void* arg = 0);
+// False if the event was lost because the queue was full.  Stop events are kept
+// aside in that case and are never lost.
+bool protocol_send_event_from_ISR(const Event* evt, void* arg = 0);
 
 void drain_messages();
 

@@ -1547,10 +1547,12 @@ void protocol_init() {
 }
 
 // Events that stop the machine must not vanish when event_queue is full, which a
-// chattering input can cause while a handler blocks (e.g. spindle spin-down).
+// chattering input can cause while a handler blocks (e.g. the delay in alarm_msg()).
 // One of each kind is remembered here and run once the queue has been drained.
 // A reset cancels a hold, door or motion cancel, which would otherwise act on the
 // restarted machine.  It does not cancel an alarm, fault or limit.
+// cycleStopEvent is here because without it the machine would stay in Cycle, Jog
+// or Homing forever.  It is stale if the steppers have been started again.
 struct StopEvent {
     const Event*       event;
     std::atomic<void*> arg;
@@ -1559,17 +1561,18 @@ struct StopEvent {
 static StopEvent stop_events[] = {
     { &rtResetEvent, { nullptr }, { false } },     { &alarmEvent, { nullptr }, { false } },    { &faultPinEvent, { nullptr }, { false } },
     { &limitEvent, { nullptr }, { false } },       { &safetyDoorEvent, { nullptr }, { false } }, { &feedHoldEvent, { nullptr }, { false } },
-    { &motionCancelEvent, { nullptr }, { false } },
+    { &motionCancelEvent, { nullptr }, { false } }, { &cycleStopEvent, { nullptr }, { false } },
 };
 
-static void IRAM_ATTR keep_stop_event(const Event* evt, void* arg) {
+static bool IRAM_ATTR keep_stop_event(const Event* evt, void* arg) {
     for (auto& s : stop_events) {
         if (s.event == evt) {
             s.arg.store(arg, std::memory_order_relaxed);
             s.lost.store(true, std::memory_order_release);
-            return;
+            return true;
         }
     }
+    return false;
 }
 
 static void run_lost_stop_events() {
@@ -1578,25 +1581,30 @@ static void run_lost_stop_events() {
             continue;
         }
         // rtResetEvent is first in the table and sets restart_pending
-        if (restart_pending && (s.event == &safetyDoorEvent || s.event == &feedHoldEvent || s.event == &motionCancelEvent)) {
+        if (restart_pending && (s.event == &safetyDoorEvent || s.event == &feedHoldEvent || s.event == &motionCancelEvent ||
+                                s.event == &cycleStopEvent)) {
             continue;
         }
-        log_warn("Event queue was full; running a delayed stop event");
+        if (s.event == &cycleStopEvent && Stepper::is_awake()) {
+            // The interrupt sends the event just before it marks the stepper asleep
+            delay_ms(1);
+            if (Stepper::is_awake()) {
+                continue;
+            }
+        }
+        // Stop first; the message can block or fail when memory is short
         s.event->run(s.arg.load(std::memory_order_relaxed));
+        log_warn("Event queue was full; ran a delayed stop event");
     }
 }
 
-void IRAM_ATTR protocol_send_event_from_ISR(const Event* evt, void* arg) {
+bool IRAM_ATTR protocol_send_event_from_ISR(const Event* evt, void* arg) {
     EventItem item { evt, arg };
-    if (xQueueSendFromISR(event_queue, &item, NULL) != pdTRUE) {
-        keep_stop_event(evt, arg);
-    }
+    return xQueueSendFromISR(event_queue, &item, NULL) == pdTRUE || keep_stop_event(evt, arg);
 }
-void protocol_send_event(const Event* evt, void* arg) {
+bool protocol_send_event(const Event* evt, void* arg) {
     EventItem item { evt, arg };
-    if (xQueueSend(event_queue, &item, 0) != pdTRUE) {
-        keep_stop_event(evt, arg);
-    }
+    return xQueueSend(event_queue, &item, 0) == pdTRUE || keep_stop_event(evt, arg);
 }
 void protocol_handle_events() {
     feed_watchdog();

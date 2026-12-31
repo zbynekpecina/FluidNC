@@ -154,8 +154,10 @@ static void gpio_send_event(int32_t gpio_num, bool active) {
         gpio_next_event_ticks[gpio_num] = end_ticks;
 
         auto arg = gpioArgs[gpio_num];
-        if (arg) {
-            protocol_send_event_from_ISR(active ? &pinActiveEvent : &pinInactiveEvent, arg);
+        if (arg && !protocol_send_event_from_ISR(active ? &pinActiveEvent : &pinInactiveEvent, arg)) {
+            // The queue is full.  Leave gpios_current alone so that a later poll
+            // sends the event; otherwise an E-stop could go unnoticed.
+            return;
         }
         gpios_update(gpios_current, gpio_num, active);
     }

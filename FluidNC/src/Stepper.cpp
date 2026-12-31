@@ -287,6 +287,10 @@ void Stepper::wake_up() {
     Stepping::startTimer();
 }
 
+bool Stepper::is_awake() {
+    return awake;
+}
+
 void Stepper::go_idle() {
     awake = false;
     stop_stepping();
