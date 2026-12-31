@@ -160,7 +160,10 @@ void Channel::queue_push(uint8_t byte) {
     xSemaphoreGive(_queue_mutex);
 
     if (log_now) {
-        log_debug("Input queue full on " << _name << "; dropping lines");
+        // Lost lines matter to the sender, so tell it, not just whoever debugs.
+        // Not as an "error:N" reply: replies are matched to lines by order, so
+        // that would be taken for the answer to an earlier line.
+        log_error_to(*this, "Input queue full on " << _name << "; dropping lines");
     }
 }
 
