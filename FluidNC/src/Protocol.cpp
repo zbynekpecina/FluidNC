@@ -1024,7 +1024,14 @@ static void protocol_initiate_homing_cycle() {
     Stepper::wake_up();
 }
 
+// A reset stops the spindle before the planner is cleared, and handles events while
+// the spindle spins down.  Until the restart, a cycle start would run the old motion.
+static bool reset_in_progress = false;
+
 static void protocol_do_cycle_start() {
+    if (reset_in_progress) {
+        return;
+    }
     // log_debug("protocol_do_cycle_start " << state_name());
     // Execute a cycle start by starting the stepper interrupt to begin executing the blocks in queue.
 
@@ -1488,6 +1495,7 @@ void protocol_do_rt_reset() {
     } else if (!state_is(State::Alarm)) {
         set_state(State::Idle);
     }
+    reset_in_progress = true;
     protocol_do_late_reset();
     restart_pending = true;
 }
@@ -1616,7 +1624,8 @@ void protocol_handle_events() {
     run_lost_stop_events();
     // After the queue is drained, so events queued before the reset run first.
     if (restart_pending) {
-        restart_pending = false;
+        restart_pending   = false;
+        reset_in_progress = false;
         protocol_do_soft_restart();
     }
 }
