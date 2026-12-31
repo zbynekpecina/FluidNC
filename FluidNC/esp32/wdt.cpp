@@ -17,12 +17,11 @@
 #    define FLUIDNC_TASK_WDT_ENABLED 1
 #endif
 
-// A task watchdog trip reports but does not reboot.  A reset cannot bring a
-// CNC controller back to a usable state - position, job and spindle state are
-// all lost - and every trip seen in the field so far has been a legitimate
-// long wait rather than a hang.  The timeout is long enough that ordinary slow
-// operations (VFD spinup, TLS handshakes, flash erase) stay clear of it.
-// The interrupt watchdog is unchanged and still resets on a real lockup.
+// A task that does not feed the watchdog for this long is considered hung and
+// the controller restarts, which turns the outputs - notably the spindle - off.
+// The job is lost, but a hung controller with a running spindle is worse.  The
+// timeout is long enough that ordinary slow operations (VFD spinup, TLS
+// handshakes, flash erase) stay clear of it.
 static const uint32_t task_wdt_timeout_s = 30;
 
 // Set by the TWDT interrupt, reported later from task context by
@@ -50,12 +49,12 @@ void configure_task_watchdog() {
     esp_task_wdt_config_t twdt_config = {
         .timeout_ms     = task_wdt_timeout_s * 1000,
         .idle_core_mask = idle_core_mask,
-        .trigger_panic  = false,
+        .trigger_panic  = true,
     };
     esp_err_t err = esp_task_wdt_reconfigure(&twdt_config);
 #    else
     // On IDF 4.x, init on an already-initialized TWDT reconfigures it.
-    esp_err_t err = esp_task_wdt_init(task_wdt_timeout_s, false);
+    esp_err_t err = esp_task_wdt_init(task_wdt_timeout_s, true);
 #    endif
     if (err != ESP_OK) {
         log_error("Task watchdog reconfigure failed: " << esp_err_to_name(err));
