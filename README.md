@@ -1,5 +1,7 @@
 <img src="https://github.com/bdring/FluidNC/wiki/images/logos/FluidNC.svg" width="600">
 
+> Personal branch of FluidNC v4.1.1 for a hobby CNC router. Changes and their reasons: [FREZKA.md](FREZKA.md) (Czech). Official project: [bdring/FluidNC](https://github.com/bdring/FluidNC).
+
 ## Introduction
 
 **FluidNC** is a CNC firmware optimized for the ESP32 controller. It is the next generation of firmware from the creators of Grbl_ESP32. It includes a web based UI and the flexibility to operate a wide variety of machine types. This includes the ability to control machines with multiple tool types such as laser plus spindle or a tool changer.  
