@@ -760,7 +760,13 @@ namespace WebUI {
             webClient->deliverCommand(line);
             // Registered like any other channel; the polling task picks up the
             // queued command line and runs it through execute_line().
-            allChannels.registration(webClient);
+            // Not registration(): it would wait here for the polling task, which can
+            // itself be waiting for a lock held by registration() while it logs.
+            if (!allChannels.register_later(webClient)) {
+                delete webClient;
+                request->send(503, "text/plain", "Controller is busy, try again\n");
+                return;
+            }
             response = request->beginChunkedResponse("", [webClient, request](uint8_t* buffer, size_t maxLen, size_t total) mutable -> size_t {
                 // The method can change before the end... not good
                 //if(request->method() != HTTP_GET)
