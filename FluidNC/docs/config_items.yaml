@@ -618,6 +618,16 @@ uart_channelN:
     description: |
       Which previously-defined top-level uartN: section this channel runs over.
 
+  jog_timeout_ms:
+    type: integer
+    min: 0
+    max: 60000
+    default: '0'
+    default_note: 'off'
+    tuning: per-machine
+    description: |
+      Cancels a jog that was started from this channel when the attached device has sent neither a status query (?) nor a complete line for this many milliseconds, for example because its cable was pulled out. Only for devices that poll with ? while jogging; use several times their polling interval (e.g. 1000 for a device that polls every 200 ms). Programs, homing and jogs started from other channels are never affected. This is a convenience, not a safety function -- it does not replace an emergency stop. 0 disables it.
+
   message_level:
     type: enum
     values: *messageLevels2

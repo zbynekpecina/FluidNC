@@ -6,6 +6,7 @@
 #include "Uart.h"
 #include "Channel.h"
 #include "lineedit.h"
+#include "JogWatchdog.h"
 
 class UartChannel : public Channel, public Configuration::Configurable {
 public:
@@ -30,6 +31,10 @@ private:
     // not enough: line noise at power-up produces those.
     bool _peer_spoke = false;
 
+    // Cancels a jog started by this channel when its device goes silent.
+    uint32_t    _jog_timeout_ms = 0;
+    JogWatchdog _jog_watchdog;
+
     static constexpr int _ack_timeout = 2000;
 
 public:
@@ -38,7 +43,8 @@ public:
     void init() override;
     void init(Uart* uart);
 
-    void handle() override;
+    void  handle() override;
+    Error pollLine(char* line) override;
     void queueInput(const char* buf, size_t len);
     void sendGreeting();
 
@@ -93,6 +99,19 @@ public:
         // @tuning per-machine
         // Which previously-defined top-level uartN: section this channel runs over.
         handler.item("uart_num", _uart_num);
+
+        // @config jog_timeout_ms
+        // @default 0
+        // @default_note off
+        // @tuning per-machine
+        // Cancels a jog that was started from this channel when the attached device has
+        // sent neither a status query (?) nor a complete line for this many milliseconds,
+        // for example because its cable was pulled out. Only for devices that poll with ?
+        // while jogging; use several times their polling interval (e.g. 1000 for a device
+        // that polls every 200 ms). Programs, homing and jogs started from other channels
+        // are never affected. This is a convenience, not a safety function -- it does not
+        // replace an emergency stop. 0 disables it.
+        handler.item("jog_timeout_ms", _jog_timeout_ms, 0, 60000);
 
         // @config message_level
         // @default Verbose

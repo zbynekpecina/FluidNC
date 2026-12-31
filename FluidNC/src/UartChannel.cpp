@@ -6,6 +6,8 @@
 #include "Machine/MachineConfig.h"  // config
 #include "Serial.h"                 // allChannels
 #include "Report.h"                 // report_realtime_status
+#include "Protocol.h"               // motionCancelEvent
+#include "System.h"                 // state_is
 
 UartChannel::UartChannel(objnum_t num, bool addCR) : Channel("uart_channel", num, addCR) {
     _lineedit = new Lineedit(this, _line, Channel::maxLine - 1);
@@ -214,6 +216,9 @@ bool UartChannel::lineComplete(char* line, char c) {
         _line[_linelen] = '\0';
         strcpy(line, _line);
         _linelen = 0;
+        if (JogWatchdog::isJogLine(line)) {
+            _jog_watchdog.jogRequested(millis());
+        }
         return true;
     }
     return false;
@@ -227,7 +232,27 @@ int UartChannel::read() {
         _uart->setSwFlowControl(true, 0, 0);
         return -1;
     }
+    // Only these count as a sign of life; an open RX line can deliver noise bytes.
+    if (c == '?' || c == '\n' || c == '\r') {
+        _jog_watchdog.alive(millis());
+    }
     return c;
+}
+
+Error UartChannel::pollLine(char* line) {
+    auto result = Channel::pollLine(line);
+    // NoData means that everything received so far has been read, so silence
+    // is real even if this task was held up before getting here.
+    if (_jog_timeout_ms && result == Error::NoData) {
+        bool pending = _pending_ack.load(std::memory_order_acquire) || queued_bytes();
+        if (_jog_watchdog.mustCancel(millis(), _jog_timeout_ms, state_is(State::Jog), pending)) {
+            protocol_send_event(&motionCancelEvent);
+            if (_jog_watchdog.firstCancel()) {
+                log_warn(name() << ": device went silent, jog cancelled");
+            }
+        }
+    }
+    return result;
 }
 
 void UartChannel::flushRx() {
