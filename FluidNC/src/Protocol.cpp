@@ -10,6 +10,7 @@
 #include "Protocol.h"
 #include "Event.h"
 
+#include <atomic>
 #include <climits>      // UINT_MAX
 #include <string_view>  // std::string_view (single-block line preview)
 
@@ -1545,13 +1546,57 @@ void protocol_init() {
     cmd_queue     = xQueueCreate(CMD_QUEUE_DEPTH, sizeof(LineItem));
 }
 
+// Events that stop the machine must not vanish when event_queue is full, which a
+// chattering input can cause while a handler blocks (e.g. spindle spin-down).
+// One of each kind is remembered here and run once the queue has been drained.
+// A reset cancels a hold, door or motion cancel, which would otherwise act on the
+// restarted machine.  It does not cancel an alarm, fault or limit.
+struct StopEvent {
+    const Event*       event;
+    std::atomic<void*> arg;
+    std::atomic<bool>  lost;
+};
+static StopEvent stop_events[] = {
+    { &rtResetEvent, { nullptr }, { false } },     { &alarmEvent, { nullptr }, { false } },    { &faultPinEvent, { nullptr }, { false } },
+    { &limitEvent, { nullptr }, { false } },       { &safetyDoorEvent, { nullptr }, { false } }, { &feedHoldEvent, { nullptr }, { false } },
+    { &motionCancelEvent, { nullptr }, { false } },
+};
+
+static void IRAM_ATTR keep_stop_event(const Event* evt, void* arg) {
+    for (auto& s : stop_events) {
+        if (s.event == evt) {
+            s.arg.store(arg, std::memory_order_relaxed);
+            s.lost.store(true, std::memory_order_release);
+            return;
+        }
+    }
+}
+
+static void run_lost_stop_events() {
+    for (auto& s : stop_events) {
+        if (!s.lost.exchange(false, std::memory_order_acquire)) {
+            continue;
+        }
+        // rtResetEvent is first in the table and sets restart_pending
+        if (restart_pending && (s.event == &safetyDoorEvent || s.event == &feedHoldEvent || s.event == &motionCancelEvent)) {
+            continue;
+        }
+        log_warn("Event queue was full; running a delayed stop event");
+        s.event->run(s.arg.load(std::memory_order_relaxed));
+    }
+}
+
 void IRAM_ATTR protocol_send_event_from_ISR(const Event* evt, void* arg) {
     EventItem item { evt, arg };
-    xQueueSendFromISR(event_queue, &item, NULL);
+    if (xQueueSendFromISR(event_queue, &item, NULL) != pdTRUE) {
+        keep_stop_event(evt, arg);
+    }
 }
 void protocol_send_event(const Event* evt, void* arg) {
     EventItem item { evt, arg };
-    xQueueSend(event_queue, &item, 0);
+    if (xQueueSend(event_queue, &item, 0) != pdTRUE) {
+        keep_stop_event(evt, arg);
+    }
 }
 void protocol_handle_events() {
     feed_watchdog();
@@ -1560,6 +1605,7 @@ void protocol_handle_events() {
         item.event->run(item.arg);
         feed_watchdog();
     }
+    run_lost_stop_events();
     // After the queue is drained, so events queued before the reset run first.
     if (restart_pending) {
         restart_pending = false;
