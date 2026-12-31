@@ -33,6 +33,7 @@
 
 #include "Protocol.h"  // protocol_send_event
 #include "FluidPath.h"
+#include "Job.h"     // Job::active()
 #include "JSONEncoder.h"
 
 #include "HashFS.h"
@@ -1198,7 +1199,13 @@ namespace WebUI {
         } else {
             //Upload start
             //**************
-            if (!index) {  //upload.status == UPLOAD_FILE_START) {
+            if (!index && (inMotionState() || state_is(State::Hold) || state_is(State::SafetyDoor) || Job::active())) {
+                // Writing the flash stalls the CPU caches and a successful
+                // update restarts the controller, so never start one mid-job.
+                _upload_status = UploadStatus::FAILED;
+                log_error("Firmware update rejected: machine is busy");
+                pushError(request, ESP_ERROR_UPLOAD, "Update rejected, machine is busy");
+            } else if (!index) {  //upload.status == UPLOAD_FILE_START) {
                 log_info("Update Firmware");
                 _upload_status = UploadStatus::ONGOING;
                 std::string sizeargname(filename.c_str());
